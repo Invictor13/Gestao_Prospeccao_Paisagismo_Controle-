@@ -1,0 +1,48 @@
+{
+  "name": "flora-em-folha",
+  "version": "1.0.0",
+  "description": "Flora em Folha — Gestão offline-first de clientes, levantamento paisagístico, orçamentos e propostas com sincronização BYO Cloud.",
+  "main": "desktop/main.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "electron .",
+    "build:exe": "electron-builder --win nsis portable"
+  },
+  "author": "Flora em Folha",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "br.com.floraemfolha.app",
+    "productName": "Flora em Folha",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.html",
+      "assets/**/*",
+      "css/**/*",
+      "js/**/*",
+      "desktop/**/*"
+    ],
+    "win": {
+      "icon": "assets/flora-em-folha.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "artifactName": "Flora-em-Folha-${version}-Instalador-${arch}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "Flora-em-Folha-${version}-Portatil-${arch}.${ext}"
+    }
+  }
+}

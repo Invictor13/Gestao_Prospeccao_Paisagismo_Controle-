@@ -35,12 +35,34 @@ Paisagismo.armazenamento = (() => {
     return Paisagismo.comercial.preparar(dados);
   }
 
+  const desktop = () => (typeof window !== "undefined" && window.FloraDesktop?.ativo ? window.FloraDesktop : null);
+
   function carregar() {
+    const bridge = desktop();
+    if (bridge) {
+      const res = bridge.carregarSincrono();
+      if (res?.status === "bloqueado") {
+        const erro = new Error("Banco local protegido por senha.");
+        erro.bloqueado = true;
+        throw erro;
+      }
+      if (res?.status === "erro") throw new Error(res.erro || "Falha ao ler banco desktop.");
+      if (res?.status === "ok" && res.dados) {
+        return Paisagismo.comercial.preparar(Paisagismo.armazenamento.ler(JSON.stringify(res.dados)));
+      }
+      return Paisagismo.comercial.preparar(Paisagismo.modelo());
+    }
     const conteudo = localStorage.getItem(chave);
     return conteudo === null ? Paisagismo.comercial.preparar(Paisagismo.modelo()) : ler(conteudo);
   }
 
   function gravar(dados) {
+    const bridge = desktop();
+    if (bridge) {
+      const res = bridge.gravarSincrono(dados);
+      if (!res?.ok) throw new Error(res?.erro || "Falha ao gravar no banco desktop.");
+      return;
+    }
     localStorage.setItem(chave, JSON.stringify(dados));
   }
 

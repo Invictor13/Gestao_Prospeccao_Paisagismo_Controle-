@@ -2,26 +2,6 @@ Paisagismo.telasComerciais = (() => {
   const ui = Paisagismo.ui;
   const regras = Paisagismo.comercial;
 
-  const tiposImovel = [
-    ["", "Selecione o tipo"],
-    ["Residencial unifamiliar", "Residencial unifamiliar (monofamiliar)"],
-    ["Residencial multifamiliar", "Residencial multifamiliar (condomínio/prédio)"],
-    ["Comercial", "Comercial"],
-    ["Corporativo / Institucional", "Corporativo / Institucional"],
-    ["Chácara / Sítio", "Chácara / Sítio"],
-  ];
-  const situacoesObra = [
-    ["", "Selecione o estágio"],
-    ["Na planta / Planejamento", "Na planta / Planejamento"],
-    ["Em obra", "Em obra"],
-    ["Já construído / Reforma", "Já construído / Reforma"],
-  ];
-  const opcoesInsolacao = ["Sol pleno", "Meia-sombra", "Sombra", "Luz difusa"];
-  const opcoesMateriais = [
-    "Madeira/Deck", "Pedra natural", "Concreto", "Iluminação",
-    "Irrigação", "Horta/Frutíferas", "Baixa manutenção", "Vasos autorais",
-  ];
-
   function seletor(rotulo, opcoes, valor, alterar) {
     const select = ui.elemento("select");
     select.setAttribute("aria-label", rotulo);
@@ -56,32 +36,6 @@ Paisagismo.telasComerciais = (() => {
     return rotular(rotulo, entrada);
   }
 
-  function seletorMultiplo(rotulo, opcoes, objeto, chave, atualizar) {
-    const bloco = ui.elemento("div", undefined, "campo campo-completo");
-    bloco.append(ui.elemento("span", rotulo));
-    const gradeChips = ui.elemento("div", undefined, "chips-selecao");
-    const lerAtivos = () => new Set(
-      (objeto[chave] || "").split(",").map((s) => s.trim()).filter(Boolean),
-    );
-    const ativos = lerAtivos();
-    for (const opcao of opcoes) {
-      const btn = ui.elemento("button", opcao, "chip-opcao");
-      btn.type = "button";
-      btn.setAttribute("aria-pressed", String(ativos.has(opcao)));
-      btn.addEventListener("click", () => {
-        if (ativos.has(opcao)) ativos.delete(opcao);
-        else ativos.add(opcao);
-        const novoValor = [...ativos].join(", ");
-        if (ui.editar(objeto, chave, atualizar)(novoValor)) {
-          btn.setAttribute("aria-pressed", String(ativos.has(opcao)));
-        }
-      });
-      gradeChips.append(btn);
-    }
-    bloco.append(gradeChips);
-    return bloco;
-  }
-
   function iniciaisNome(nome) {
     const partes = (nome || "").trim().split(/\s+/).filter(Boolean);
     if (!partes.length) return "NC";
@@ -97,14 +51,19 @@ Paisagismo.telasComerciais = (() => {
 
   function resumoBriefingCliente(cliente) {
     if (!cliente) return "";
+    const setores = (cliente.ficha?.setores || [])
+      .map((s) => [s.nome, s.orientacao && ("Face " + s.orientacao), s.condicao].filter(Boolean).join(" - "))
+      .filter(Boolean);
     return [
       cliente.tipoImovel,
+      cliente.ficha?.geral?.cidadeUf,
       cliente.areaTerreno && cliente.areaTerreno + " m²",
       cliente.situacaoObra,
-      cliente.insolacao && "Luz: " + cliente.insolacao,
+      setores.length ? "Setores: " + setores.join("; ") : (cliente.insolacao && "Luz: " + cliente.insolacao),
       cliente.pets && "Pets: " + cliente.pets,
       cliente.familia && "Uso: " + cliente.familia,
       cliente.materiais && "Preferências: " + cliente.materiais,
+      cliente.ficha?.objetivos?.principal && "Objetivo: " + cliente.ficha.objetivos.principal,
     ].filter(Boolean).join(" · ");
   }
 
@@ -114,12 +73,34 @@ Paisagismo.telasComerciais = (() => {
     const opcoes = [["", "Selecione um cliente"], ...ctx.dados.clientes.map((c) => [c.id, c.nome])];
     const campoLocal = campo("Local do projeto", projeto, "local", atualizar);
     const campoArea = campo("Área estimada (m²)", projeto, "area", atualizar);
+    const campoEscopo = campo("Escopo", projeto, "escopo", atualizar, "longo");
+    const campoExclusoes = campo("Exclusões", projeto, "exclusoes", atualizar, "longo");
     const boxBriefing = ui.elemento("div", undefined, "resumo-briefing-projeto");
+    const btnSugerirProposta = ui.botao("Sugerir escopo e exclusões pela ficha", () => {
+      const cli = ctx.dados.clientes.find((c) => c.id === projeto.cliente);
+      if (!cli) return;
+      const sug = regras.sugerirPropostaPorFicha(cli);
+      const temTexto = Boolean(projeto.escopo.trim() || projeto.exclusoes.trim());
+      if (temTexto && !window.confirm("Substituir o escopo e as exclusões atuais pelas sugestões geradas a partir da ficha deste cliente?")) return;
+      projeto.escopo = sug.escopo;
+      projeto.exclusoes = sug.exclusoes;
+      const taEscopo = campoEscopo.querySelector("textarea");
+      const taExclusoes = campoExclusoes.querySelector("textarea");
+      if (taEscopo) taEscopo.value = sug.escopo;
+      if (taExclusoes) taExclusoes.value = sug.exclusoes;
+      atualizar();
+      ctx.status?.("Escopo e exclusões preenchidos com base na ficha do cliente.");
+    }, true);
     const atualizarBriefing = () => {
       const cli = ctx.dados.clientes.find((c) => c.id === projeto.cliente);
       const texto = resumoBriefingCliente(cli);
-      boxBriefing.textContent = texto ? "Briefing do cliente: " + texto : "";
-      boxBriefing.hidden = !texto;
+      const alertas = cli ? regras.sugerirPropostaPorFicha(cli).alertas : [];
+      boxBriefing.textContent = [
+        texto ? "Briefing do cliente: " + texto : "",
+        alertas.length ? "Atenção técnica: " + alertas.join(" · ") : "",
+      ].filter(Boolean).join(" | ");
+      boxBriefing.hidden = !boxBriefing.textContent;
+      btnSugerirProposta.hidden = !cli;
     };
     const seletorCliente = seletor("Cliente", opcoes, projeto.cliente, (idCliente) => {
       if (!ui.editar(projeto, "cliente", atualizar)(idCliente)) return false;
@@ -158,8 +139,9 @@ Paisagismo.telasComerciais = (() => {
         campo("Título da proposta", projeto, "tituloProposta", atualizar),
         campo("Validade da proposta", projeto, "validade", atualizar, "date"),
         campo("Prazo previsto", projeto, "prazo", atualizar),
-        campo("Escopo", projeto, "escopo", atualizar, "longo"),
-        campo("Exclusões", projeto, "exclusoes", atualizar, "longo"),
+        btnSugerirProposta,
+        campoEscopo,
+        campoExclusoes,
       ]],
       ["Condições", [
         campo("Condições de pagamento", projeto, "pagamento", atualizar, "longo"),
@@ -212,16 +194,20 @@ Paisagismo.telasComerciais = (() => {
     function abrirModalCliente(clienteExistente, ancora, abaInicial = "pessoais") {
       const novo = !clienteExistente;
       const rascunho = novo
-        ? { ...Object.fromEntries(regras.camposCliente.map((c) => [c, ""])), id: regras.id() }
+        ? {
+          ...Object.fromEntries(regras.camposCliente.map((c) => [c, ""])),
+          id: regras.id(),
+          ficha: regras.criarFichaPadrao(),
+        }
         : structuredClone(clienteExistente);
+      rascunho.ficha = regras.prepararFichaCliente(rascunho.ficha);
       const snapshot = JSON.stringify(rascunho);
       let abaAtiva = abaInicial;
-      const noop = () => true;
 
       ui.abrirModalContextual({
         titulo: novo ? "Novo cliente" : (rascunho.nome || "Editar cliente"),
         subtitulo: novo ? "Cadastro na carteira comercial" : (rascunho.tipoImovel || "Carteira de clientes"),
-        tamanho: "padrao",
+        tamanho: "amplo",
         origemEl: ancora,
         modo: "edicao",
         textoConfirmar: "Salvar",
@@ -264,6 +250,7 @@ Paisagismo.telasComerciais = (() => {
             return c;
           };
 
+          const fichaMod = Paisagismo.fichaCliente;
           const abas = [
             {
               id: "pessoais",
@@ -274,7 +261,7 @@ Paisagismo.telasComerciais = (() => {
                 cNome.classList.add("campo-completo");
                 grade.append(
                   cNome,
-                  campoLocal("Pessoa de contato", "contato"),
+                  campoLocal("Responsável pelo imóvel / contato", "contato"),
                   campoLocal("Telefone", "telefone", "tel"),
                   campoLocal("E-mail", "email", "email"),
                 );
@@ -282,42 +269,19 @@ Paisagismo.telasComerciais = (() => {
               },
             },
             {
-              id: "imovel",
-              rotulo: "Imóvel e terreno",
-              render: () => {
-                const grade = ui.elemento("div", undefined, "formulario-comercial");
-                const cEnd = campoLocal("Endereço do terreno / imóvel", "endereco");
-                cEnd.classList.add("campo-completo");
-                grade.append(
-                  cEnd,
-                  campoLocal("Área a ser trabalhada (m²)", "areaTerreno"),
-                  rotular("Tipo de imóvel", seletor("Tipo de imóvel", tiposImovel, rascunho.tipoImovel || "", (v) => {
-                    rascunho.tipoImovel = v;
-                    atualizarTitulo(rascunho.nome.trim() || "Editar cliente", v || "Carteira de clientes");
-                    return true;
-                  })),
-                  rotular("Situação do local", seletor("Situação do local", situacoesObra, rascunho.situacaoObra || "", (v) => {
-                    rascunho.situacaoObra = v;
-                    return true;
-                  })),
-                );
-                return grade;
-              },
+              id: "briefing",
+              rotulo: "Parte I · Briefing",
+              render: () => fichaMod.renderizarBriefing(rascunho, { atualizarTitulo }),
             },
             {
-              id: "briefing",
-              rotulo: "Estudo preliminar",
-              render: () => {
-                const grade = ui.elemento("div", undefined, "formulario-comercial");
-                grade.append(
-                  campoLocal("Integrantes da família / usuários", "familia"),
-                  campoLocal("Possui animais / pets?", "pets"),
-                  seletorMultiplo("Insolação / luminosidade", opcoesInsolacao, rascunho, "insolacao", noop),
-                  seletorMultiplo("Materiais e elementos de preferência", opcoesMateriais, rascunho, "materiais", noop),
-                  campoLocal("Notas técnicas do estudo preliminar", "briefingNotas", "longo"),
-                );
-                return grade;
-              },
+              id: "tecnico",
+              rotulo: "Parte II · Levantamento Técnico",
+              render: () => fichaMod.renderizarTecnico(rascunho),
+            },
+            {
+              id: "documentacao",
+              rotulo: "Parte III · Campo & Docs",
+              render: () => fichaMod.renderizarDocumentacao(rascunho),
             },
             {
               id: "propostas",
@@ -490,7 +454,10 @@ Paisagismo.telasComerciais = (() => {
         const filtrados = ctx.dados.clientes.filter((cli) => {
           if (!termo) return true;
           const projs = propostasDoCliente(cli).map(({ item }) => item.projeto.nome).join(" ");
-          return normalizar([cli.nome, cli.contato, cli.telefone, cli.email, projs].filter(Boolean).join(" ")).includes(termo);
+          return normalizar([
+            cli.nome, cli.contato, cli.telefone, cli.email, cli.endereco,
+            cli.ficha?.geral?.cidadeUf, cli.ficha?.objetivos?.principal, projs,
+          ].filter(Boolean).join(" ")).includes(termo);
         });
 
         if (!filtrados.length) {
@@ -528,6 +495,7 @@ Paisagismo.telasComerciais = (() => {
             rotulo: "Ações para " + (cliente.nome || "cliente"),
             itens: [
               { rotulo: "Editar cadastro", acao: () => abrirModalCliente(cliente, card) },
+              { rotulo: "Resumo da ficha", acao: () => Paisagismo.fichaCliente.abrirResumoFicha(cliente, card) },
               {
                 rotulo: "Novo orçamento",
                 acao: () => {
@@ -545,6 +513,16 @@ Paisagismo.telasComerciais = (() => {
           const meta = ui.elemento("div", undefined, "cliente-card-meta");
           const contatoTexto = [cliente.telefone, cliente.email].filter(Boolean).join(" · ");
           if (contatoTexto) meta.append(ui.elemento("p", contatoTexto, "cliente-card-contato"));
+          const ficha = cliente.ficha;
+          const docsCol = (ficha?.documentacao?.itens || []).filter((it) => it.status === "coletado").length;
+          const totalDocs = (ficha?.documentacao?.itens || []).length;
+          const qtdSetores = (ficha?.setores || []).length;
+          const resumoCampo = [
+            ficha?.geral?.cidadeUf,
+            qtdSetores > 0 && (qtdSetores + (qtdSetores === 1 ? " setor" : " setores")),
+            docsCol > 0 && (docsCol + "/" + totalDocs + " docs"),
+          ].filter(Boolean).join(" · ");
+          if (resumoCampo) meta.append(ui.elemento("p", resumoCampo, "cliente-card-ficha"));
           if (props.length) {
             meta.append(ui.elemento("p",
               props.length + (props.length === 1 ? " proposta" : " propostas") + " · " + ui.brl(valorTotal),
@@ -578,20 +556,23 @@ Paisagismo.telasComerciais = (() => {
     const pagina = ui.elemento("div", undefined, "gestao-pagina modelos-pagina");
     const SVG_NS = "http://www.w3.org/2000/svg";
 
-    const fasesModelo = [
-      { nome: "Levantamento", cor: "#1e4a38" },
-      { nome: "Pré-projeto", cor: "#4d7852" },
-      { nome: "Executivo & 3D", cor: "#5a7566" },
-      { nome: "Finalização", cor: "#a8833e" },
-    ];
+    const coresFases = regras.coresFasesDisponiveis || ["#1e4a38", "#4d7852", "#5a7566", "#a8833e", "#7a5c3e", "#3c6e71", "#6c796e"];
 
-    function faseAtividade(nome) {
-      const t = String(nome || "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-      if (/fechamento|briefing|referencia|campo|levantamento|visita/.test(t)) return "Levantamento";
-      if (/pre-projeto|pre-executivo|conceito|estudo/.test(t)) return "Pré-projeto";
-      if (/polimento|detalhamento|entrega|revisao|orientac|final/.test(t)) return "Finalização";
-      if (/modelagem|3d|executivo|render/.test(t)) return "Executivo & 3D";
-      return "Outras atividades";
+    function obterGruposModelo(modelo) {
+      if (Array.isArray(modelo?.grupos) && modelo.grupos.length) {
+        return modelo.grupos.map((g) => ({
+          nome: g.nome || "Nova fase",
+          cor: g.cor || "#4d7852",
+          etapas: (g.etapas || []).map(([n, h]) => [n, Number(h) || 0]),
+        }));
+      }
+      const copia = { nome: modelo?.nome || "Modelo", etapas: (modelo?.etapas || []).map(([n, h]) => [n, Number(h) || 0]) };
+      regras.prepararModelo(copia);
+      return copia.grupos;
+    }
+
+    function achatarEtapas(grupos) {
+      return grupos.flatMap((g) => g.etapas.map(([n, h]) => [n, Number(h) || 0]));
     }
 
     function categoriaModelo(nome) {
@@ -633,20 +614,21 @@ Paisagismo.telasComerciais = (() => {
       return svg;
     }
 
-    function excluirModelo(modelo, voltarLista = false) {
+    function excluirModelo(modelo) {
       if (!window.confirm("Excluir o modelo \"" + (modelo.nome || "Modelo sem nome") + "\"?")) return;
       const pos = ctx.dados.modelos.indexOf(modelo);
       if (pos < 0) return;
       ctx.dados.modelos.splice(pos, 1);
       ctx.gravar("Modelo de serviço excluído.");
-      if (voltarLista || !ctx.dados.modelos.length) exibirBiblioteca();
-      else exibirBiblioteca();
+      exibirBiblioteca();
     }
 
     function duplicarModelo(modelo) {
+      const grupos = obterGruposModelo(modelo);
       const copia = {
         nome: (modelo.nome || "Modelo") + " (cópia)",
-        etapas: modelo.etapas.map(([n, h]) => [n, h]),
+        grupos,
+        etapas: achatarEtapas(grupos),
       };
       ctx.dados.modelos.unshift(copia);
       ctx.gravar("Modelo duplicado.");
@@ -663,6 +645,7 @@ Paisagismo.telasComerciais = (() => {
           nome: "Novo modelo de serviço",
           etapas: [["Briefing e levantamento", 4], ["Estudo preliminar", 8], ["Entrega final", 4]],
         };
+      regras.prepararModelo(modelo);
       ctx.dados.modelos.unshift(modelo);
       ctx.gravar("Modelo criado.");
       editarModelo(modelo);
@@ -671,10 +654,13 @@ Paisagismo.telasComerciais = (() => {
     function editarModelo(modeloOriginal) {
       const rascunho = {
         nome: modeloOriginal.nome || "",
-        etapas: modeloOriginal.etapas.map(([n, h]) => [n, Number(h) || 0]),
+        grupos: obterGruposModelo(modeloOriginal),
       };
+      let abaFaseAtiva = -1; // -1 = Todas as fases
       let snapshotSalvo = JSON.stringify(rascunho);
       const alterado = () => JSON.stringify(rascunho) !== snapshotSalvo;
+      const totalHorasRascunho = () => Paisagismo.horasProjeto(achatarEtapas(rascunho.grupos));
+      const totalAtividadesRascunho = () => rascunho.grupos.reduce((s, g) => s + g.etapas.length, 0);
 
       function voltarParaBiblioteca() {
         if (alterado() && !window.confirm("Há alterações não salvas neste modelo. Descartar e voltar?")) return;
@@ -683,33 +669,62 @@ Paisagismo.telasComerciais = (() => {
 
       function salvarModelo() {
         modeloOriginal.nome = rascunho.nome.trim() || "Modelo sem nome";
-        modeloOriginal.etapas = rascunho.etapas.map(([n, h]) => [String(n || "Atividade"), Math.max(0, Number(h) || 0)]);
-        snapshotSalvo = JSON.stringify({ nome: modeloOriginal.nome, etapas: modeloOriginal.etapas });
+        modeloOriginal.grupos = rascunho.grupos.map((g) => ({
+          nome: String(g.nome || "Nova fase").trim() || "Nova fase",
+          cor: g.cor || "#4d7852",
+          etapas: g.etapas.map(([n, h]) => [String(n || "Atividade"), Math.max(0, Number(h) || 0)]),
+        }));
+        modeloOriginal.etapas = achatarEtapas(modeloOriginal.grupos);
+        snapshotSalvo = JSON.stringify({ nome: modeloOriginal.nome, grupos: modeloOriginal.grupos });
         ctx.gravar("Modelo de serviço salvo.");
+        atualizarCabecalhoEditor();
+        renderizarAbasFases();
+      }
+
+      function adicionarFase() {
+        const cor = coresFases[rascunho.grupos.length % coresFases.length];
+        rascunho.grupos.push({
+          nome: "Nova fase " + (rascunho.grupos.length + 1),
+          cor,
+          etapas: [["Nova atividade", 2]],
+        });
+        abaFaseAtiva = rascunho.grupos.length - 1;
+        renderizarAbasFases();
+        renderizarGrupos();
         atualizarCabecalhoEditor();
       }
 
-      function abrirModalAtividade(indiceEtapa, ancora) {
-        const atual = rascunho.etapas[indiceEtapa];
+      function abrirModalAtividade(indiceGrupo, indiceEtapa, ancora) {
+        const grupoAtual = rascunho.grupos[indiceGrupo];
+        const atual = grupoAtual?.etapas[indiceEtapa];
         if (!atual) return;
         let nomeEd = atual[0] || "";
         let horasEd = Number(atual[1]) || 0;
+        let grupoDestino = indiceGrupo;
 
         ui.abrirModalContextual({
           titulo: "Detalhes da atividade",
-          subtitulo: faseAtividade(nomeEd),
+          subtitulo: grupoAtual.nome,
           tamanho: "compacto",
           origemEl: ancora,
           modo: "edicao",
           textoConfirmar: "Aplicar",
-          estaAlterado: () => nomeEd !== atual[0] || horasEd !== atual[1],
+          estaAlterado: () => nomeEd !== atual[0] || horasEd !== atual[1] || grupoDestino !== indiceGrupo,
           aoConfirmar: () => {
-            rascunho.etapas[indiceEtapa][0] = nomeEd.trim() || "Atividade";
-            rascunho.etapas[indiceEtapa][1] = Math.max(0, Number(horasEd) || 0);
+            const nomeFinal = nomeEd.trim() || "Atividade";
+            const horasFinal = Math.max(0, Number(horasEd) || 0);
+            if (grupoDestino === indiceGrupo) {
+              grupoAtual.etapas[indiceEtapa][0] = nomeFinal;
+              grupoAtual.etapas[indiceEtapa][1] = horasFinal;
+            } else {
+              grupoAtual.etapas.splice(indiceEtapa, 1);
+              rascunho.grupos[grupoDestino].etapas.push([nomeFinal, horasFinal]);
+            }
+            renderizarAbasFases();
             renderizarGrupos();
             atualizarCabecalhoEditor();
           },
-          montar: ({ adicionarAcaoEsquerda }) => {
+          montar: ({ adicionarAcaoEsquerda, atualizarTitulo }) => {
             const grade = ui.elemento("div", undefined, "formulario-comercial");
             const inpNome = ui.elemento("input");
             inpNome.type = "text";
@@ -733,12 +748,25 @@ Paisagismo.telasComerciais = (() => {
                 inpHoras.classList.add("campo-invalido");
               }
             });
-            grade.append(cNome, rotular("Duração (horas)", inpHoras));
+
+            const selFase = seletor(
+              "Fase do modelo",
+              rascunho.grupos.map((g, idx) => [String(idx), g.nome || ("Fase " + (idx + 1))]),
+              String(grupoDestino),
+              (v) => {
+                grupoDestino = Number(v);
+                atualizarTitulo("Detalhes da atividade", rascunho.grupos[grupoDestino]?.nome || "");
+                return true;
+              },
+            );
+
+            grade.append(cNome, rotular("Duração (horas)", inpHoras), rotular("Fase / grupo", selFase));
 
             const btnEx = ui.botao("Excluir atividade", () => {
-              rascunho.etapas.splice(indiceEtapa, 1);
+              grupoAtual.etapas.splice(indiceEtapa, 1);
               document.querySelector(".flora-ct-dialog")?.close?.();
               document.querySelector(".flora-ct-dialog")?.remove?.();
+              renderizarAbasFases();
               renderizarGrupos();
               atualizarCabecalhoEditor();
             }, true);
@@ -756,7 +784,12 @@ Paisagismo.telasComerciais = (() => {
       const btnAplicar = ui.botao("Aplicar ao rascunho", () => {
         ctx.aplicarModelo({
           nome: rascunho.nome || "Modelo",
-          etapas: rascunho.etapas.map(([n, h]) => [n, h]),
+          etapas: achatarEtapas(rascunho.grupos),
+          grupos: rascunho.grupos.map((g) => ({
+            nome: g.nome,
+            cor: g.cor,
+            etapas: g.etapas.map(([n, h]) => [n, h]),
+          })),
         });
       }, true);
       const btnSalvar = ui.botao("Salvar modelo", salvarModelo);
@@ -765,20 +798,20 @@ Paisagismo.telasComerciais = (() => {
         rotulo: "Mais opções do modelo",
         itens: [
           { rotulo: "Duplicar modelo", acao: () => duplicarModelo(rascunho) },
-          { rotulo: "Excluir modelo", perigo: true, acao: () => excluirModelo(modeloOriginal, true) },
+          { rotulo: "Excluir modelo", perigo: true, acao: () => excluirModelo(modeloOriginal) },
         ],
       });
 
       const headerWrap = ui.elemento("div");
       function atualizarCabecalhoEditor() {
-        const horasTot = Paisagismo.horasProjeto(rascunho.etapas);
+        const horasTot = totalHorasRascunho();
         const h = ui.cabecalhoBotanico({
           titulo: rascunho.nome.trim() || "Modelo sem nome",
           destaque: alterado() ? "· Alterações não salvas" : "· Salvo",
           navegacaoTopo: btnVoltar,
           indicadores: [
             { rotulo: "Duração total estimada", valor: ui.numero(horasTot) + " h" },
-            { rotulo: "Atividades", valor: String(rascunho.etapas.length) },
+            { rotulo: "Atividades", valor: String(totalAtividadesRascunho()) },
           ],
           acoes: [btnAplicar, btnSalvar, menuSec],
         });
@@ -795,139 +828,232 @@ Paisagismo.telasComerciais = (() => {
         atualizarCabecalhoEditor();
       });
       const barraNova = ui.elemento("div", undefined, "modelo-editor-topo-id");
+      const acoesTopoId = ui.elemento("div", undefined, "acoes");
+      const btnNovaFase = ui.botao("+ Nova fase", adicionarFase, true);
       const btnAddEtapa = ui.botao("+ Adicionar atividade", () => {
-        rascunho.etapas.push(["Nova atividade", 2]);
+        if (!rascunho.grupos.length) {
+          adicionarFase();
+          return;
+        }
+        const alvoIdx = abaFaseAtiva >= 0 && rascunho.grupos[abaFaseAtiva] ? abaFaseAtiva : rascunho.grupos.length - 1;
+        rascunho.grupos[alvoIdx].etapas.push(["Nova atividade", 2]);
+        renderizarAbasFases();
         renderizarGrupos();
         atualizarCabecalhoEditor();
       }, true);
-      barraNova.append(rotular("Nome do modelo", inpNomeModelo), btnAddEtapa);
-      cardId.append(barraNova);
+      acoesTopoId.append(btnNovaFase, btnAddEtapa);
+      barraNova.append(rotular("Nome do modelo", inpNomeModelo), acoesTopoId);
+
+      const barraAbasFases = ui.elemento("div", undefined, "flora-tabs modelo-fases-tabs");
+      barraAbasFases.setAttribute("role", "tablist");
+      cardId.append(barraNova, barraAbasFases);
+
+      function renderizarAbasFases() {
+        if (abaFaseAtiva >= rascunho.grupos.length) abaFaseAtiva = -1;
+        const abas = [
+          { idx: -1, rotulo: "Todas as fases (" + rascunho.grupos.length + ")" },
+          ...rascunho.grupos.map((g, idx) => ({
+            idx,
+            rotulo: (g.nome.trim() || ("Fase " + (idx + 1))) + " · " + ui.numero(Paisagismo.horasProjeto(g.etapas)) + " h",
+          })),
+        ];
+        barraAbasFases.replaceChildren(...abas.map((a) => {
+          const btn = ui.elemento("button", a.rotulo, "flora-tab-btn");
+          btn.type = "button";
+          btn.setAttribute("role", "tab");
+          btn.setAttribute("aria-selected", String(abaFaseAtiva === a.idx));
+          btn.addEventListener("click", () => {
+            abaFaseAtiva = a.idx;
+            renderizarAbasFases();
+            renderizarGrupos();
+          });
+          return btn;
+        }));
+      }
 
       const gruposWrap = ui.elemento("div", undefined, "modelo-grupos-wrap");
 
       function renderizarGrupos() {
-        const horasTotais = Math.max(0.01, Paisagismo.horasProjeto(rascunho.etapas));
-        const mapa = new Map([
-          ["Levantamento", { nome: "Levantamento", cor: "#1e4a38", itens: [] }],
-          ["Pré-projeto", { nome: "Pré-projeto", cor: "#4d7852", itens: [] }],
-          ["Executivo & 3D", { nome: "Executivo & 3D", cor: "#5a7566", itens: [] }],
-          ["Finalização", { nome: "Finalização", cor: "#a8833e", itens: [] }],
-          ["Outras atividades", { nome: "Outras atividades", cor: "#6c796e", itens: [] }],
-        ]);
-        rascunho.etapas.forEach((etapa, indice) => {
-          const f = faseAtividade(etapa[0]);
-          mapa.get(f).itens.push({ etapa, indice });
-        });
-
-        const gruposVisiveis = [...mapa.values()].filter((g) => g.itens.length > 0);
-        if (!gruposVisiveis.length) {
+        const horasTotais = Math.max(0.01, totalHorasRascunho());
+        if (!rascunho.grupos.length) {
           gruposWrap.replaceChildren(ui.estadoVazioBotanico({
             variante: "modelos",
             estado: "vazio",
-            titulo: "Nenhuma atividade neste modelo",
-            descricao: "Adicione atividades para compor a estimativa de horas.",
-            acaoPrincipal: ui.botao("+ Adicionar atividade", () => {
-              rascunho.etapas.push(["Nova atividade", 2]);
-              renderizarGrupos();
-              atualizarCabecalhoEditor();
-            }),
+            titulo: "Nenhuma fase neste modelo",
+            descricao: "Crie fases personalizadas (ex.: Levantamento, Pré-projeto, Executivo) e adicione atividades.",
+            acaoPrincipal: ui.botao("+ Nova fase", adicionarFase),
           }));
           return;
         }
 
-        gruposWrap.replaceChildren(...gruposVisiveis.map((grupo) => {
+        const gruposVisiveis = rascunho.grupos
+          .map((grupo, idxGrupo) => ({ grupo, idxGrupo }))
+          .filter(({ idxGrupo }) => abaFaseAtiva < 0 || abaFaseAtiva === idxGrupo);
+
+        gruposWrap.replaceChildren(...gruposVisiveis.map(({ grupo, idxGrupo }) => {
           const cardGrupo = ui.elemento("section", undefined, "cartao modelo-fase-card");
           cardGrupo.setAttribute("style", "--cor-fase:" + grupo.cor);
-          const horasGrupo = grupo.itens.reduce((s, { etapa }) => s + (Number(etapa[1]) || 0), 0);
-          const pctGrupo = Math.round((horasGrupo / horasTotais) * 100);
+
+          const textoResumoGrupo = () => {
+            const horasGrupo = Paisagismo.horasProjeto(grupo.etapas);
+            const pctGrupo = Math.round((horasGrupo / Math.max(0.01, totalHorasRascunho())) * 100);
+            return grupo.etapas.length + (grupo.etapas.length === 1 ? " atividade" : " atividades")
+              + " · " + ui.numero(horasGrupo) + " h (" + pctGrupo + "%)";
+          };
 
           const topoGrupo = ui.elemento("div", undefined, "modelo-fase-topo");
           const titGrupo = ui.elemento("div", undefined, "modelo-fase-tit");
           const ponto = ui.elemento("i", undefined, "ranking-fase-ponto");
           ponto.setAttribute("style", "background:" + grupo.cor);
-          titGrupo.append(ponto, ui.elemento("h2", grupo.nome));
-          const resumoGrupo = ui.elemento("span",
-            grupo.itens.length + (grupo.itens.length === 1 ? " atividade" : " atividades")
-              + " · " + ui.numero(horasGrupo) + " h (" + pctGrupo + "%)",
-            "modelo-fase-resumo");
-          topoGrupo.append(titGrupo, resumoGrupo);
+
+          const inpNomeFase = ui.elemento("input", undefined, "modelo-fase-nome-input");
+          inpNomeFase.type = "text";
+          inpNomeFase.value = grupo.nome;
+          inpNomeFase.placeholder = "Nome da fase...";
+          inpNomeFase.setAttribute("aria-label", "Nome da fase " + (idxGrupo + 1));
+          inpNomeFase.addEventListener("input", () => {
+            grupo.nome = inpNomeFase.value;
+            atualizarCabecalhoEditor();
+            renderizarAbasFases();
+          });
+          titGrupo.append(ponto, inpNomeFase);
+
+          const topoDireita = ui.elemento("div", undefined, "modelo-fase-acoes");
+          const resumoGrupo = ui.elemento("span", textoResumoGrupo(), "modelo-fase-resumo");
+          const btnAddNaFase = ui.botao("+ Atividade", () => {
+            grupo.etapas.push(["Nova atividade", 2]);
+            renderizarAbasFases();
+            renderizarGrupos();
+            atualizarCabecalhoEditor();
+          }, true);
+          btnAddNaFase.classList.add("modelo-fase-add-btn");
+
+          const btnFaseSubir = ui.elemento("button", "↑", "modelo-etapa-mover");
+          btnFaseSubir.type = "button";
+          btnFaseSubir.title = "Mover fase para cima";
+          btnFaseSubir.setAttribute("aria-label", "Mover fase para cima");
+          btnFaseSubir.disabled = idxGrupo === 0;
+          btnFaseSubir.addEventListener("click", () => {
+            if (idxGrupo <= 0) return;
+            [rascunho.grupos[idxGrupo - 1], rascunho.grupos[idxGrupo]] = [rascunho.grupos[idxGrupo], rascunho.grupos[idxGrupo - 1]];
+            if (abaFaseAtiva === idxGrupo) abaFaseAtiva = idxGrupo - 1;
+            else if (abaFaseAtiva === idxGrupo - 1) abaFaseAtiva = idxGrupo;
+            renderizarAbasFases();
+            renderizarGrupos();
+            atualizarCabecalhoEditor();
+          });
+
+          const btnFaseDescer = ui.elemento("button", "↓", "modelo-etapa-mover");
+          btnFaseDescer.type = "button";
+          btnFaseDescer.title = "Mover fase para baixo";
+          btnFaseDescer.setAttribute("aria-label", "Mover fase para baixo");
+          btnFaseDescer.disabled = idxGrupo >= rascunho.grupos.length - 1;
+          btnFaseDescer.addEventListener("click", () => {
+            if (idxGrupo >= rascunho.grupos.length - 1) return;
+            [rascunho.grupos[idxGrupo + 1], rascunho.grupos[idxGrupo]] = [rascunho.grupos[idxGrupo], rascunho.grupos[idxGrupo + 1]];
+            if (abaFaseAtiva === idxGrupo) abaFaseAtiva = idxGrupo + 1;
+            else if (abaFaseAtiva === idxGrupo + 1) abaFaseAtiva = idxGrupo;
+            renderizarAbasFases();
+            renderizarGrupos();
+            atualizarCabecalhoEditor();
+          });
+
+          const btnRemoverFase = ui.elemento("button", "×", "despesa-remover-btn");
+          btnRemoverFase.type = "button";
+          btnRemoverFase.title = "Remover fase";
+          btnRemoverFase.setAttribute("aria-label", "Remover fase " + (grupo.nome || ""));
+          btnRemoverFase.addEventListener("click", () => {
+            if (grupo.etapas.length > 0 && !window.confirm("Remover a fase \"" + (grupo.nome || "sem nome") + "\" e suas " + grupo.etapas.length + " atividade(s)?")) return;
+            rascunho.grupos.splice(idxGrupo, 1);
+            if (abaFaseAtiva >= rascunho.grupos.length) abaFaseAtiva = -1;
+            renderizarAbasFases();
+            renderizarGrupos();
+            atualizarCabecalhoEditor();
+          });
+
+          topoDireita.append(resumoGrupo, btnAddNaFase, btnFaseSubir, btnFaseDescer, btnRemoverFase);
+          topoGrupo.append(titGrupo, topoDireita);
 
           const listaGrupo = ui.elemento("div", undefined, "modelo-etapas-lista");
-          for (const { etapa, indice } of grupo.itens) {
-            const linha = ui.elemento("div", undefined, "modelo-etapa-linha");
-            const inpNome = ui.elemento("input", undefined, "modelo-etapa-nome");
-            inpNome.type = "text";
-            inpNome.value = etapa[0] || "";
-            inpNome.setAttribute("aria-label", "Nome da atividade " + (indice + 1));
-            inpNome.addEventListener("input", () => {
-              etapa[0] = inpNome.value;
-              atualizarCabecalhoEditor();
-            });
-
-            const horasWrap = ui.elemento("div", undefined, "modelo-etapa-horas-wrap");
-            const inpHoras = ui.elemento("input", undefined, "modelo-etapa-horas");
-            inpHoras.type = "text";
-            inpHoras.inputMode = "decimal";
-            inpHoras.value = String(etapa[1] ?? 0).replace(".", ",");
-            inpHoras.setAttribute("aria-label", "Horas de " + (etapa[0] || "atividade"));
-            inpHoras.addEventListener("input", () => {
-              const p = Number(String(inpHoras.value).replace(",", ".").replace(/[^\d.]/g, ""));
-              if (Number.isFinite(p) && p >= 0) {
-                inpHoras.classList.remove("campo-invalido");
-                etapa[1] = p;
-                const novaSoma = grupo.itens.reduce((s, x) => s + (Number(x.etapa[1]) || 0), 0);
-                const novoTot = Math.max(0.01, Paisagismo.horasProjeto(rascunho.etapas));
-                resumoGrupo.textContent = grupo.itens.length + (grupo.itens.length === 1 ? " atividade" : " atividades")
-                  + " · " + ui.numero(novaSoma) + " h (" + Math.round((novaSoma / novoTot) * 100) + "%)";
+          if (!grupo.etapas.length) {
+            const vazioFase = ui.elemento("p", "Nenhuma atividade nesta fase ainda. Clique em \"+ Atividade\" acima.", "modelo-fase-vazia");
+            listaGrupo.append(vazioFase);
+          } else {
+            grupo.etapas.forEach((etapa, indice) => {
+              const linha = ui.elemento("div", undefined, "modelo-etapa-linha");
+              const inpNome = ui.elemento("input", undefined, "modelo-etapa-nome");
+              inpNome.type = "text";
+              inpNome.value = etapa[0] || "";
+              inpNome.setAttribute("aria-label", "Nome da atividade " + (indice + 1));
+              inpNome.addEventListener("input", () => {
+                etapa[0] = inpNome.value;
                 atualizarCabecalhoEditor();
-              } else {
-                inpHoras.classList.add("campo-invalido");
-              }
+              });
+
+              const horasWrap = ui.elemento("div", undefined, "modelo-etapa-horas-wrap");
+              const inpHoras = ui.elemento("input", undefined, "modelo-etapa-horas");
+              inpHoras.type = "text";
+              inpHoras.inputMode = "decimal";
+              inpHoras.value = String(etapa[1] ?? 0).replace(".", ",");
+              inpHoras.setAttribute("aria-label", "Horas de " + (etapa[0] || "atividade"));
+              inpHoras.addEventListener("input", () => {
+                const p = Number(String(inpHoras.value).replace(",", ".").replace(/[^\d.]/g, ""));
+                if (Number.isFinite(p) && p >= 0) {
+                  inpHoras.classList.remove("campo-invalido");
+                  etapa[1] = p;
+                  resumoGrupo.textContent = textoResumoGrupo();
+                  renderizarAbasFases();
+                  atualizarCabecalhoEditor();
+                } else {
+                  inpHoras.classList.add("campo-invalido");
+                }
+              });
+              horasWrap.append(inpHoras, ui.elemento("span", "h"));
+
+              const ctrl = ui.elemento("div", undefined, "modelo-etapa-controles");
+              const btnSubir = ui.elemento("button", "↑", "modelo-etapa-mover");
+              btnSubir.type = "button";
+              btnSubir.title = "Mover para cima";
+              btnSubir.setAttribute("aria-label", "Mover atividade para cima");
+              btnSubir.disabled = indice === 0;
+              btnSubir.addEventListener("click", () => {
+                if (indice <= 0) return;
+                [grupo.etapas[indice - 1], grupo.etapas[indice]] = [grupo.etapas[indice], grupo.etapas[indice - 1]];
+                renderizarGrupos();
+                atualizarCabecalhoEditor();
+              });
+
+              const btnDescer = ui.elemento("button", "↓", "modelo-etapa-mover");
+              btnDescer.type = "button";
+              btnDescer.title = "Mover para baixo";
+              btnDescer.setAttribute("aria-label", "Mover atividade para baixo");
+              btnDescer.disabled = indice >= grupo.etapas.length - 1;
+              btnDescer.addEventListener("click", () => {
+                if (indice >= grupo.etapas.length - 1) return;
+                [grupo.etapas[indice + 1], grupo.etapas[indice]] = [grupo.etapas[indice], grupo.etapas[indice + 1]];
+                renderizarGrupos();
+                atualizarCabecalhoEditor();
+              });
+
+              const btnDet = ui.elemento("button", "Detalhes", "etapas-modal-link-btn");
+              btnDet.type = "button";
+              btnDet.addEventListener("click", () => abrirModalAtividade(idxGrupo, indice, btnDet));
+
+              const btnEx = ui.elemento("button", "×", "despesa-remover-btn");
+              btnEx.type = "button";
+              btnEx.title = "Remover atividade";
+              btnEx.setAttribute("aria-label", "Remover " + (etapa[0] || "atividade"));
+              btnEx.addEventListener("click", () => {
+                grupo.etapas.splice(indice, 1);
+                renderizarAbasFases();
+                renderizarGrupos();
+                atualizarCabecalhoEditor();
+              });
+
+              ctrl.append(btnSubir, btnDescer, btnDet, btnEx);
+              linha.append(inpNome, horasWrap, ctrl);
+              listaGrupo.append(linha);
             });
-            horasWrap.append(inpHoras, ui.elemento("span", "h"));
-
-            const ctrl = ui.elemento("div", undefined, "modelo-etapa-controles");
-            const btnSubir = ui.elemento("button", "↑", "modelo-etapa-mover");
-            btnSubir.type = "button";
-            btnSubir.title = "Mover para cima";
-            btnSubir.setAttribute("aria-label", "Mover atividade para cima");
-            btnSubir.disabled = indice === 0;
-            btnSubir.addEventListener("click", () => {
-              if (indice <= 0) return;
-              [rascunho.etapas[indice - 1], rascunho.etapas[indice]] = [rascunho.etapas[indice], rascunho.etapas[indice - 1]];
-              renderizarGrupos();
-              atualizarCabecalhoEditor();
-            });
-
-            const btnDescer = ui.elemento("button", "↓", "modelo-etapa-mover");
-            btnDescer.type = "button";
-            btnDescer.title = "Mover para baixo";
-            btnDescer.setAttribute("aria-label", "Mover atividade para baixo");
-            btnDescer.disabled = indice >= rascunho.etapas.length - 1;
-            btnDescer.addEventListener("click", () => {
-              if (indice >= rascunho.etapas.length - 1) return;
-              [rascunho.etapas[indice + 1], rascunho.etapas[indice]] = [rascunho.etapas[indice], rascunho.etapas[indice + 1]];
-              renderizarGrupos();
-              atualizarCabecalhoEditor();
-            });
-
-            const btnDet = ui.elemento("button", "Detalhes", "etapas-modal-link-btn");
-            btnDet.type = "button";
-            btnDet.addEventListener("click", () => abrirModalAtividade(indice, btnDet));
-
-            const btnEx = ui.elemento("button", "×", "despesa-remover-btn");
-            btnEx.type = "button";
-            btnEx.title = "Remover atividade";
-            btnEx.setAttribute("aria-label", "Remover " + (etapa[0] || "atividade"));
-            btnEx.addEventListener("click", () => {
-              rascunho.etapas.splice(indice, 1);
-              renderizarGrupos();
-              atualizarCabecalhoEditor();
-            });
-
-            ctrl.append(btnSubir, btnDescer, btnDet, btnEx);
-            linha.append(inpNome, horasWrap, ctrl);
-            listaGrupo.append(linha);
           }
 
           cardGrupo.append(topoGrupo, listaGrupo);
@@ -936,6 +1062,7 @@ Paisagismo.telasComerciais = (() => {
       }
 
       atualizarCabecalhoEditor();
+      renderizarAbasFases();
       renderizarGrupos();
       pagina.replaceChildren(headerWrap, cardId, gruposWrap);
       btnVoltar.focus?.();
@@ -970,6 +1097,7 @@ Paisagismo.telasComerciais = (() => {
 
       const grid = ui.elemento("div", undefined, "modelos-grid");
       grid.replaceChildren(...ctx.dados.modelos.map((modelo) => {
+        const grupos = obterGruposModelo(modelo);
         const horasTotais = Paisagismo.horasProjeto(modelo.etapas);
         const card = ui.elemento("article", undefined, "cartao modelo-card");
 
@@ -991,28 +1119,18 @@ Paisagismo.telasComerciais = (() => {
         const metricas = ui.elemento("div", undefined, "modelo-card-metricas");
         metricas.append(
           ui.elemento("strong", ui.numero(horasTotais) + " h", "modelo-card-horas"),
-          ui.elemento("span", modelo.etapas.length + (modelo.etapas.length === 1 ? " atividade" : " atividades"), "modelo-card-qtd"),
+          ui.elemento("span", modelo.etapas.length + (modelo.etapas.length === 1 ? " atividade" : " atividades")
+            + " · " + grupos.length + (grupos.length === 1 ? " fase" : " fases"), "modelo-card-qtd"),
         );
 
-        /* Distribuição visual das horas por fase */
-        const somaFases = new Map(fasesModelo.map((f) => [f.nome, 0]));
-        let classificadas = 0;
-        for (const [nomeEtapa, hEtapa] of modelo.etapas) {
-          const f = faseAtividade(nomeEtapa);
-          if (somaFases.has(f)) {
-            const h = Number(hEtapa) || 0;
-            somaFases.set(f, somaFases.get(f) + h);
-            classificadas += h;
-          }
-        }
         const barraFases = ui.elemento("div", undefined, "modelo-card-barra");
-        if (classificadas > 0) {
-          for (const f of fasesModelo) {
-            const v = somaFases.get(f.nome) || 0;
+        if (horasTotais > 0) {
+          for (const g of grupos) {
+            const v = Paisagismo.horasProjeto(g.etapas);
             if (v <= 0) continue;
             const seg = ui.elemento("span", undefined, "modelo-card-seg");
-            seg.title = f.nome + ": " + ui.numero(v) + " h";
-            seg.setAttribute("style", "width:" + ((v / classificadas) * 100).toFixed(1) + "%;background:" + f.cor);
+            seg.title = g.nome + ": " + ui.numero(v) + " h";
+            seg.setAttribute("style", "width:" + ((v / horasTotais) * 100).toFixed(1) + "%;background:" + g.cor);
             barraFases.append(seg);
           }
         }

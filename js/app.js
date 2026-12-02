@@ -97,24 +97,55 @@
     if (tentarGravar.hidden) aviso.hidden = true;
   });
 
+  const desktop = typeof window !== "undefined" && window.FloraDesktop?.ativo ? window.FloraDesktop : null;
+  let bloqueadoDesktop = false;
   try {
     dados = demo ? Paisagismo.criarDemonstracao() : armazenamento.carregar();
-  } catch {
+  } catch (erro) {
+    bloqueadoDesktop = Boolean(erro?.bloqueado);
     dados = Paisagismo.comercial.preparar(modelo());
-    status("Os dados locais não puderam ser lidos. Você pode recuperar seus dados por um backup.");
+    if (!bloqueadoDesktop) {
+      status("Os dados locais não puderam ser lidos. Você pode recuperar seus dados por um backup.");
+    }
   }
 
-  const sessao = Paisagismo.criarSessao(dados, demo ? () => {} : armazenamento.gravar);
+  const persistirDados = (estado) => {
+    if (demo || bloqueadoDesktop) return;
+    armazenamento.gravar(estado);
+  };
+  const sessao = Paisagismo.criarSessao(dados, persistirDados);
   if (demo) {
     for (const seletor of ["#exportar", "#importar", "#link-demonstracao"]) document.querySelector(seletor).hidden = true;
     document.querySelector("#aviso-demonstracao").hidden = false;
     persistencia.textContent = "Sessão de demonstração";
+  } else if (desktop) {
+    const btnNuvem = document.querySelector("#abrir-nuvem-desktop");
+    const rotAmb = document.querySelector("#rotulo-ambiente");
+    if (btnNuvem) {
+      btnNuvem.hidden = false;
+      btnNuvem.addEventListener("click", () => {
+        Paisagismo.telaNuvemByo?.abrir?.({
+          dados: () => sessao.dados,
+          restaurarBackup: (bruto) => {
+            const validado = armazenamento.ler(JSON.stringify(bruto));
+            const ok = sessao.restaurar(validado);
+            if (ok) navegar(tela, itemAberto);
+            return ok;
+          },
+          status,
+        });
+      });
+    }
+    if (rotAmb) rotAmb.textContent = "Aplicativo Desktop (.exe)";
+    persistencia.textContent = bloqueadoDesktop ? "Banco protegido por senha" : "Banco SQLite local";
   }
 
   function indicarGravacao(ok, mensagem = "") {
     tentarGravar.hidden = ok;
     if (ok) {
-      persistencia.textContent = demo ? "Alterações somente nesta demonstração" : "Dados salvos neste navegador";
+      persistencia.textContent = demo
+        ? "Alterações somente nesta demonstração"
+        : (desktop ? "Dados salvos no banco local" : "Dados salvos neste navegador");
       status(demo && mensagem ? mensagem.replace(" neste navegador", " na demonstração") : mensagem);
     } else {
       persistencia.textContent = "Alterações somente nesta sessão";
@@ -198,7 +229,13 @@
     aplicarModelo(modeloServico) {
       if (!window.confirm("Aplicar " + (modeloServico.nome || "este modelo")
         + "? As etapas do rascunho serão substituídas. Cliente, despesas e percentuais serão mantidos.")) return;
+      const grupos = Array.isArray(modeloServico.grupos) && modeloServico.grupos.length ? modeloServico.grupos : null;
+      const fasesEtapas = grupos
+        ? grupos.flatMap((g) => (g.etapas || []).map(() => g.nome || "Nova fase"))
+        : undefined;
       const projeto = { ...dados.projeto, etapa: structuredClone(modeloServico.etapas), tipo: modeloServico.nome };
+      if (fasesEtapas) projeto.fasesEtapas = fasesEtapas;
+      else delete projeto.fasesEtapas;
       const hora = Paisagismo.custos(dados.operacao).hora;
       if (!Object.values(Paisagismo.calcular(projeto, hora)).every(Number.isFinite)) {
         status("As etapas do modelo excedem o intervalo de cálculo.");
@@ -267,6 +304,42 @@
     }, { once: true });
   });
   navegar(tela);
+
+  if (bloqueadoDesktop && desktop) {
+    const dialogDesbloq = document.querySelector("#desbloquear-desktop");
+    const inpSenha = document.querySelector("#senha-desbloqueio");
+    const erroDesbloq = document.querySelector("#erro-desbloqueio");
+    const btnDesbloq = document.querySelector("#confirmar-desbloqueio");
+    const tentarDesbloquear = async () => {
+      try {
+        erroDesbloq.hidden = true;
+        const res = await desktop.desbloquear(inpSenha.value);
+        if (res?.status !== "ok" || !res.dados) {
+          erroDesbloq.textContent = "Não foi possível abrir com esta senha.";
+          erroDesbloq.hidden = false;
+          return;
+        }
+        const validado = armazenamento.ler(JSON.stringify(res.dados));
+        bloqueadoDesktop = false;
+        sessao.restaurar(validado);
+        dados = sessao.dados;
+        dialogDesbloq?.close?.();
+        indicarGravacao(true, "Banco local desbloqueado.");
+        navegar(tela);
+      } catch {
+        erroDesbloq.textContent = "Senha incorreta ou dados corrompidos.";
+        erroDesbloq.hidden = false;
+      }
+    };
+    btnDesbloq?.addEventListener("click", tentarDesbloquear);
+    inpSenha?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault?.();
+        tentarDesbloquear();
+      }
+    });
+    dialogDesbloq?.showModal?.();
+  }
 
   /* Intro cinemática com a logo (uma vez por sessão, pulável e acessível) */
   const intro = document.querySelector("#intro-flora");

@@ -12,8 +12,24 @@ Paisagismo.criarDemonstracao = () => {
       familia: "Casal com 2 crianças",
       pets: "Sim (1 cachorro de médio porte)",
       insolacao: "Sol pleno, Meia-sombra",
-      materiais: "Madeira/Deck, Pedra natural, Iluminação, Baixa manutenção",
+      materiais: "Madeira, Pedra natural, Iluminação, Baixa manutenção",
       briefingNotas: "Evitar espécies tóxicas para pets; área gourmet integrada ao jardim.",
+      ficha: {
+        geral: { cidadeUf: "Salvador - BA", posse: "Próprio", habitado: "Sim", qtdMoradores: "4", usuariosExternos: "Todos, fins de semana" },
+        objetivos: { principal: "Integrar área gourmet ao jardim com baixa manutenção" },
+        programa: { ambientes: "Área gourmet / Churrasqueira, Deck / Pergolado, Espaço pet" },
+        setores: [
+          { id: "setor-a1", nome: "Jardim da frente", condicao: "Luz difusa", orientacao: "Sul", periodoSol: "Sombreado", sombraProjetada: "Fachada e muro frontal", notas: "Espécies de sombra/meia-sombra" },
+          { id: "setor-a2", nome: "Jardim dos fundos", condicao: "Sol pleno", orientacao: "Norte", periodoSol: "Manhã e tarde", sombraProjetada: "Sem sombra significativa", notas: "Área da churrasqueira, sol intenso" },
+        ],
+        iluminacao: { setoresAlvo: "Jardim da frente, Jardim dos fundos", finalidade: "Destaque, Ambientação", temperaturaCor: "Luz quente (2700K–3000K)" },
+        documentacao: {
+          itens: [
+            { chave: "planta_baixa", status: "coletado", observacao: "PDF recebido" },
+            { chave: "fotos_gerais", status: "coletado", observacao: "12 fotos da visita" },
+          ],
+        },
+      },
     }, { entregue: hoje, reuniao: hoje, fechamento: "", inicio: "" }],
     ["Cliente fictício B", "Pátio do Estúdio Ipê", "Planejada", "", "", {
       endereco: "Av. Central, 1180 · Pituba",

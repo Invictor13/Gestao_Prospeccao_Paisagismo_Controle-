@@ -13,7 +13,7 @@ Paisagismo.telaEtapas = (ctx) => {
   ];
   const coresFase = Object.fromEntries(fasesDef.map((f) => [f.nome, f.cor]));
 
-  function faseDaEtapa(nome) {
+  function faseDaEtapaPorNome(nome) {
     const t = String(nome || "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
     if (/fechamento|briefing|referencia|campo|levantamento|visita/.test(t)) return "Levantamento";
     if (/pre-projeto|pre-executivo|conceito|estudo/.test(t)) return "Pré-projeto";
@@ -22,14 +22,45 @@ Paisagismo.telaEtapas = (ctx) => {
     return "Finalização";
   }
 
+  function faseDaEtapa(itemOuNome, indice) {
+    const idx = typeof indice === "number"
+      ? indice
+      : (Array.isArray(itemOuNome) ? etapas.indexOf(itemOuNome) : -1);
+    const fases = ctx.dados.projeto.fasesEtapas;
+    if (idx >= 0 && Array.isArray(fases) && fases[idx]) return fases[idx];
+    const nome = Array.isArray(itemOuNome) ? itemOuNome[0] : itemOuNome;
+    return faseDaEtapaPorNome(nome);
+  }
+
+  function listarFasesAtuais() {
+    const lista = fasesDef.map((f) => ({ ...f }));
+    const mapa = new Map(lista.map((f) => [f.nome, f]));
+    etapas.forEach((item, idx) => {
+      const nome = faseDaEtapa(item, idx);
+      if (!mapa.has(nome)) {
+        const extra = {
+          codigo: "Fase " + String(lista.length + 1).padStart(2, "0"),
+          nome,
+          cor: "#3c6e71",
+          tema: "custom",
+          desc: "Fase personalizada do modelo",
+        };
+        lista.push(extra);
+        mapa.set(nome, extra);
+      }
+    });
+    return lista;
+  }
+
   function agruparFases() {
-    const mapa = new Map(fasesDef.map((f) => [f.nome, { ...f, horas: 0, quantidade: 0, entregaveis: 0 }]));
-    for (const item of etapas) {
-      const grupo = mapa.get(faseDaEtapa(item[0]));
+    const lista = listarFasesAtuais();
+    const mapa = new Map(lista.map((f) => [f.nome, { ...f, horas: 0, quantidade: 0, entregaveis: 0 }]));
+    etapas.forEach((item, idx) => {
+      const grupo = mapa.get(faseDaEtapa(item, idx));
       grupo.horas += Number(item[1]) || 0;
       grupo.quantidade += 1;
       if (item[4] === true) grupo.entregaveis += 1;
-    }
+    });
     return [...mapa.values()];
   }
 
@@ -296,7 +327,7 @@ Paisagismo.telaEtapas = (ctx) => {
     const snapshot = item.slice();
     abrirModalEtapas({
       titulo: item[0] || "Editar atividade",
-      subtitulo: faseDaEtapa(item[0]),
+      subtitulo: faseDaEtapa(item),
       tamanho: "compacto",
       origemEl: ancora,
       modo: "edicao",
@@ -314,7 +345,7 @@ Paisagismo.telaEtapas = (ctx) => {
     const grade = ui.elemento("div", undefined, "formulario-comercial");
     const campoNome = ui.campo("Nome da atividade", item[0], (v) => {
       item[0] = v;
-      atualizarTitulo?.(v || "Editar atividade", faseDaEtapa(v));
+      atualizarTitulo?.(v || "Editar atividade", faseDaEtapa(item));
       return true;
     });
     campoNome.classList.add("campo-completo");
@@ -358,8 +389,10 @@ Paisagismo.telaEtapas = (ctx) => {
 
   /* Modal completo da Fase (Abas: Atividades | Entregáveis) */
   function abrirModalFase(ancora, faseNome) {
-    const infoFase = fasesDef.find((f) => f.nome === faseNome) || fasesDef[0];
+    const listaFases = listarFasesAtuais();
+    const infoFase = listaFases.find((f) => f.nome === faseNome) || listaFases[0];
     const snapshot = structuredClone(etapas);
+    const snapshotFases = Array.isArray(ctx.dados.projeto.fasesEtapas) ? ctx.dados.projeto.fasesEtapas.slice() : null;
     let abaAtiva = "atividades";
     let atividadeEditando = null;
     let termoBusca = "";
@@ -376,6 +409,8 @@ Paisagismo.telaEtapas = (ctx) => {
       aoConfirmar: () => atualizar(),
       aoCancelar: () => {
         etapas.splice(0, etapas.length, ...snapshot);
+        if (snapshotFases) ctx.dados.projeto.fasesEtapas = snapshotFases;
+        else delete ctx.dados.projeto.fasesEtapas;
         atualizar();
       },
       montar: ({ adicionarAcaoEsquerda }) => {
@@ -429,6 +464,11 @@ Paisagismo.telaEtapas = (ctx) => {
         const btnAdd = ui.botao("+ Adicionar atividade", () => {
           const ehEntregavel = abaAtiva === "entregaveis";
           const nova = [nomesSugestao[faseNome] || "Nova atividade", 1, "", "", ehEntregavel];
+          if (Array.isArray(ctx.dados.projeto.fasesEtapas)) {
+            ctx.dados.projeto.fasesEtapas.push(faseNome);
+          } else if (!fasesDef.some((f) => f.nome === faseNome)) {
+            ctx.dados.projeto.fasesEtapas = [...etapas.map((it, idx) => faseDaEtapa(it, idx)), faseNome];
+          }
           etapas.push(nova);
           termoBusca = "";
           campoBusca.value = "";
@@ -444,6 +484,9 @@ Paisagismo.telaEtapas = (ctx) => {
         const btnDesfazer = ui.botao("Desfazer", () => {
           if (!removido) return;
           etapas.splice(removido.indice, 0, removido.item);
+          if (Array.isArray(ctx.dados.projeto.fasesEtapas)) {
+            ctx.dados.projeto.fasesEtapas.splice(removido.indice, 0, removido.fase || faseNome);
+          }
           removido = null;
           barraDesfazer.hidden = true;
           atualizarResumoModal();
@@ -454,7 +497,7 @@ Paisagismo.telaEtapas = (ctx) => {
         const listaBox = ui.elemento("div", undefined, "etapas-modal-lista");
 
         function atualizarResumoModal() {
-          const doGrupo = etapas.filter((it) => faseDaEtapa(it[0]) === faseNome);
+          const doGrupo = etapas.filter((it, idx) => faseDaEtapa(it, idx) === faseNome);
           const h = doGrupo.reduce((s, [, hrs]) => s + (Number(hrs) || 0), 0);
           const ent = doGrupo.filter((it) => it[4] === true).length;
           mHoras.textContent = ui.numero(h) + " h";
@@ -481,8 +524,8 @@ Paisagismo.telaEtapas = (ctx) => {
         function renderizarConteudo(focarNova = false) {
           const doGrupo = etapas
             .map((item, indice) => ({ item, indice }))
-            .filter(({ item }) => {
-              if (faseDaEtapa(item[0]) !== faseNome) return false;
+            .filter(({ item, indice }) => {
+              if (faseDaEtapa(item, indice) !== faseNome) return false;
               if (abaAtiva === "entregaveis" && item[4] !== true) return false;
               if (termoBusca && !normalizar(item[0] + " " + (item[3] || "")).includes(termoBusca)) return false;
               return true;
@@ -545,8 +588,9 @@ Paisagismo.telaEtapas = (ctx) => {
             btnRem.addEventListener("click", () => {
               const idxAtual = etapas.indexOf(item);
               if (idxAtual < 0) return;
+              const faseRem = Array.isArray(ctx.dados.projeto.fasesEtapas) ? ctx.dados.projeto.fasesEtapas.splice(idxAtual, 1)[0] : faseNome;
               etapas.splice(idxAtual, 1);
-              removido = { indice: idxAtual, item };
+              removido = { indice: idxAtual, item, fase: faseRem };
               if (atividadeEditando === item) atividadeEditando = null;
               txtDesfazer.textContent = "\"" + (item[0] || "Atividade") + "\" removida.";
               barraDesfazer.hidden = false;
@@ -640,7 +684,7 @@ Paisagismo.telaEtapas = (ctx) => {
 
         function renderizar() {
           if (itemEmEdicao) {
-            atualizarTitulo("Editar atividade", faseDaEtapa(itemEmEdicao[0]));
+            atualizarTitulo("Editar atividade", faseDaEtapa(itemEmEdicao));
             const voltarBtn = ui.botao("← Voltar para a lista", () => {
               itemEmEdicao = null;
               atualizarTitulo("Atividades do projeto", "Visão consolidada por fase");
@@ -652,9 +696,9 @@ Paisagismo.telaEtapas = (ctx) => {
           }
 
           container.replaceChildren(barraBusca, corpoLista);
-          const grupos = fasesDef.map((f) => ({
+          const grupos = listarFasesAtuais().map((f) => ({
             ...f,
-            itens: etapas.filter((it) => faseDaEtapa(it[0]) === f.nome
+            itens: etapas.filter((it, idx) => faseDaEtapa(it, idx) === f.nome
               && (!termoBusca || normalizar(it[0] + " " + (it[3] || "")).includes(termoBusca))),
           })).filter((g) => g.itens.length > 0);
 
@@ -940,19 +984,19 @@ Paisagismo.telaEtapas = (ctx) => {
 
     if (somaHoras > 0) {
       const rotTotal = somaHoras === 1 ? "1 hora estimada" : ui.numero(somaHoras) + " horas estimadas";
-      resumoJornadasEl.textContent = rotTotal + " distribuídas nas 4 fases do projeto.";
+      resumoJornadasEl.textContent = rotTotal + " distribuídas nas " + grupos.length + " fases do projeto.";
     } else {
       resumoJornadasEl.textContent = "Sem horas estimadas nas etapas.";
     }
 
     /* Atividades de maior duração (Top 5, sem numeração, cor da fase de origem) */
     const maiores = etapas
-      .map((item, i) => ({ item, nome: item[0] || "Atividade " + (i + 1), horas: Number(item[1]) || 0 }))
+      .map((item, i) => ({ item, i, nome: item[0] || "Atividade " + (i + 1), horas: Number(item[1]) || 0 }))
       .sort((a, b) => b.horas - a.horas)
       .slice(0, 5);
-    ranking.replaceChildren(...(maiores.length ? maiores.map(({ item, nome, horas }) => {
-      const faseItem = faseDaEtapa(item[0]);
-      const corFase = coresFase[faseItem] || "#275b44";
+    ranking.replaceChildren(...(maiores.length ? maiores.map(({ item, i, nome, horas }) => {
+      const faseItem = faseDaEtapa(item, i);
+      const corFase = coresFase[faseItem] || "#3c6e71";
       const pct = somaHoras > 0 ? Math.min(100, Math.round((horas / baseHoras) * 100)) : 0;
       const btnItem = ui.elemento("button", undefined, "item-ranking item-ranking-btn");
       btnItem.type = "button";

@@ -442,3 +442,192 @@ test("editor de modelos recalcula duração total em tempo real e preserva origi
   naTela((el) => el.tag === "button" && el.textContent === "Salvar modelo").eventos.click();
   assert.ok(naTela((el) => el.textContent === "· Salvo"), "Após salvar, indicador deve exibir estado Salvo");
 });
+
+test("modelos de serviço permitem criar, renomear e filtrar fases editáveis mantendo etapas compatíveis", () => {
+  const { document, historico, naTela } = simularInterface();
+  historico.dataset.tela = "modelos";
+  const { p } = abrirAplicacao({ document, structuredClone, location: { search: "?demo=1" }, scrollTo() {} });
+
+  historico.eventos.click();
+  naTela((el) => el.tag === "button" && el.textContent === "Editar").eventos.click();
+
+  naTela((el) => el.tag === "button" && el.textContent === "+ Nova fase").eventos.click();
+  const inpFase = [...elementos(document.querySelector("#conteudo"))].filter((el) => el.className === "modelo-fase-nome-input").at(-1);
+  assert.ok(inpFase, "Nova fase deve exibir campo editável de título");
+  inpFase.value = "Executivo personalizado";
+  inpFase.eventos.input();
+
+  naTela((el) => el.tag === "button" && el.textContent === "Salvar modelo").eventos.click();
+  assert.ok(naTela((el) => el.textContent === "· Salvo"), "Modelo com fase customizada deve salvar corretamente");
+
+  const legado = p.modelo();
+  legado.modelos = [{ nome: "Modelo legado", etapas: [["Atividade solta", 3]] }];
+  const preparado = p.comercial.preparar(legado);
+  assert.equal(preparado.modelos[0].grupos.length, 1);
+  assert.equal(preparado.modelos[0].grupos[0].nome, "Outras atividades");
+});
+
+test("ficha do cliente integra briefing, setores solares, iluminação vinculada e checklist de campo", () => {
+  const { document, historico, naTela } = simularInterface();
+  historico.dataset.tela = "clientes";
+  const { p } = abrirAplicacao({ document, structuredClone, crypto: globalThis.crypto, location: { search: "?demo=1" }, scrollTo() {} });
+
+  historico.eventos.click();
+  naTela((el) => el.tag === "button" && el.textContent === "Cadastrar cliente").eventos.click();
+  const noCorpo = (filtrar) => [...elementos(document.body)].find(filtrar);
+
+  const inpNome = noCorpo((el) => el.tag === "input" && el.atributos?.["aria-label"] === "Nome ou empresa *");
+  inpNome.value = "Casa Jardim Sul";
+  inpNome.eventos.input();
+
+  // Parte I · Briefing -> Estética & Plantas -> adicionar material customizado
+  noCorpo((el) => el.tag === "button" && el.textContent === "Parte I · Briefing").eventos.click();
+  noCorpo((el) => el.tag === "button" && el.textContent === "5–6. Estética & Plantas").eventos.click();
+  const inpOutroMat = noCorpo((el) => el.atributos?.["aria-label"] === "Adicionar outro em Materiais que agradam mais");
+  assert.ok(inpOutroMat, "Campo de outro material deve estar disponível");
+  inpOutroMat.value = "Aço Corten";
+  const btnAddOutro = [...elementos(document.body)].filter((el) => el.tag === "button" && el.textContent === "+ Adicionar").at(-1);
+  btnAddOutro.eventos.click();
+  assert.ok(noCorpo((el) => el.tag === "button" && el.textContent === "Aço Corten" && el.atributos?.["aria-pressed"] === "true"));
+
+  // Parte II · Levantamento Técnico -> cadastrar setor solar e verificar vínculo em Iluminação
+  noCorpo((el) => el.tag === "button" && el.textContent === "Parte II · Levantamento Técnico").eventos.click();
+  noCorpo((el) => el.tag === "button" && el.textContent === "11–12. Setores, Insolação & Clima").eventos.click();
+  noCorpo((el) => el.tag === "button" && el.textContent === "+ Jardim da frente").eventos.click();
+  assert.ok(noCorpo((el) => el.className === "ficha-setor-nome" && el.value === "Jardim da frente"));
+
+  noCorpo((el) => el.tag === "button" && el.textContent === "17–19. Infra, Iluminação & Acessos").eventos.click();
+  assert.ok(
+    noCorpo((el) => el.className === "chip-opcao" && el.textContent === "Jardim da frente"),
+    "Setor cadastrado deve aparecer automaticamente na seção de Iluminação",
+  );
+
+  // Parte III · Campo & Docs -> marcar item como coletado
+  noCorpo((el) => el.tag === "button" && el.textContent === "Parte III · Campo & Docs").eventos.click();
+  const selPlanta = noCorpo((el) => el.tag === "select" && el.atributos?.["aria-label"] === "Status de Planta baixa");
+  selPlanta.value = "coletado";
+  selPlanta.eventos.change();
+  assert.ok(noCorpo((el) => el.className === "ficha-docs-contador" && el.textContent === "1 de 9 itens coletados"));
+
+  noCorpo((el) => el.tag === "button" && el.textContent === "Salvar").eventos.click();
+  assert.ok(naTela((el) => el.textContent === "Casa Jardim Sul"), "Cliente com ficha completa deve ser salvo na lista");
+
+  // Retrocompatibilidade com cliente legado sem campo ficha
+  const legado = p.modelo();
+  legado.clientes = [{ id: "c-leg", nome: "Cliente Legado" }];
+  const preparado = p.comercial.preparar(legado);
+  assert.equal(preparado.clientes[0].ficha.documentacao.itens.length, 9);
+  assert.equal(preparado.clientes[0].ficha.setores.length, 0);
+});
+
+test("sugestão de proposta usa ficha técnica, gera resumo consolidado e fases customizadas propagam para Etapas", () => {
+  const { document, historico, naTela } = simularInterface();
+  historico.dataset.tela = "modelos";
+  const { p } = abrirAplicacao({
+    document,
+    structuredClone,
+    confirm: () => true,
+    location: { search: "?demo=1" },
+    scrollTo() {},
+  });
+
+  // 1. Sugestão de escopo e exclusões a partir do cliente demo A (com setores, restrições e docs faltantes)
+  const demo = p.criarDemonstracao();
+  const sug = p.comercial.sugerirPropostaPorFicha(demo.clientes[0]);
+  assert.match(sug.escopo, /Área gourmet/);
+  assert.match(sug.escopo, /Jardim da frente \(Face Sul, Luz difusa\)/);
+  assert.match(sug.escopo, /Diretrizes de iluminação paisagística/);
+  assert.match(sug.exclusoes, /Levantamento topográfico/);
+  assert.match(sug.exclusoes, /Análise laboratorial/);
+
+  // 2. Resumo consolidado da ficha inclui setores e itens coletados
+  const resumo = p.fichaCliente.gerarTextoResumoFicha(demo.clientes[0]);
+  assert.match(resumo, /Setores e Insolação/);
+  assert.match(resumo, /Planta baixa/);
+
+  // 3. Criar fase customizada no modelo, aplicar ao rascunho e verificar preservação em Etapas do projeto
+  historico.eventos.click();
+  naTela((el) => el.tag === "button" && el.textContent === "Editar").eventos.click();
+  naTela((el) => el.tag === "button" && el.textContent === "+ Nova fase").eventos.click();
+  const inpFase = [...elementos(document.querySelector("#conteudo"))].filter((el) => el.className === "modelo-fase-nome-input").at(-1);
+  inpFase.value = "Fase Especial Paisagismo";
+  inpFase.eventos.input();
+  naTela((el) => el.tag === "button" && el.textContent === "Aplicar ao rascunho").eventos.click();
+
+  assert.equal(naTela((el) => el.tag === "h1").textContent, "Etapas do projeto");
+  assert.ok(
+    naTela((el) => el.className === "fase-jornada-nome" && el.textContent === "Fase Especial Paisagismo"),
+    "Fase personalizada aplicada do modelo deve aparecer como card em Etapas do projeto",
+  );
+});
+
+test("repositório desktop SQLite, criptografia AES-256-GCM e pasta BYO Cloud funcionam de forma segura", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { criarRepositorio } = require(join(__dirname, "..", "desktop", "repositorio.js"));
+  const { document } = simularInterface();
+  const { p } = abrirAplicacao({ document, structuredClone, scrollTo() {} });
+
+  const tempDir = fs.mkdtempSync(join(os.tmpdir(), "flora-desktop-test-"));
+  const syncDir = join(tempDir, "GoogleDriveMock");
+  const repo = criarRepositorio(join(tempDir, "dados"));
+
+  try {
+    assert.equal(repo.info().motor, "sqlite");
+    assert.equal(repo.carregarEstado().status, "vazio");
+
+    const demo = p.criarDemonstracao();
+    repo.gravarEstado(demo, "senha-forte-123");
+    assert.equal(repo.carregarEstado("").status, "bloqueado");
+    assert.throws(() => repo.carregarEstado("senha-errada"));
+
+    const desbloqueado = repo.carregarEstado("senha-forte-123");
+    assert.equal(desbloqueado.status, "ok");
+    assert.equal(desbloqueado.cifrado, true);
+    assert.equal(desbloqueado.dados.clientes[0].nome, demo.clientes[0].nome);
+
+    // Garante que nenhuma informação sensível ficou em texto claro na tabela SQL espelho
+    const { DatabaseSync } = require("node:sqlite");
+    const dbCheck = new DatabaseSync(repo.info().caminhoBanco);
+    const qtdClientesPlano = dbCheck.prepare("SELECT COUNT(*) AS n FROM clientes").get().n;
+    dbCheck.close();
+    assert.equal(qtdClientesPlano, 0, "Com criptografia ativa, tabela clientes em texto claro deve permanecer vazia");
+
+    // Pasta BYO Cloud cifrada e cópia de anexo de campo
+    repo.salvarConfig({ pastaSync: syncDir });
+    const syncRes = repo.sincronizarPasta(demo, "senha-forte-123");
+    assert.equal(syncRes.ok, true);
+    assert.ok(syncRes.arquivo.endsWith(".enc.json"));
+    assert.throws(() => repo.importarDaPasta(""));
+    const importado = repo.importarDaPasta("senha-forte-123");
+    assert.equal(importado.clientes[0].nome, demo.clientes[0].nome);
+
+    const origemAnexo = join(tempDir, "planta-original.txt");
+    fs.writeFileSync(origemAnexo, "planta baixa teste", "utf8");
+    const anexo = repo.copiarAnexoCampo(origemAnexo, "Marcos Silva", "Planta baixa");
+    assert.equal(anexo.emNuvemLocal, true);
+    assert.ok(fs.existsSync(anexo.caminho));
+  } finally {
+    repo.fechar();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("armazenamento delega para bridge desktop quando window.FloraDesktop está ativo", () => {
+  const estado = { gravado: null };
+  const { document } = simularInterface();
+  const { p } = abrirAplicacao({
+    document,
+    structuredClone,
+    scrollTo() {},
+    FloraDesktop: {
+      ativo: true,
+      carregarSincrono: () => ({ status: "vazio", dados: null }),
+      gravarSincrono: (dados) => { estado.gravado = dados; return { ok: true }; },
+    },
+  });
+  const carregado = p.armazenamento.carregar();
+  carregado.projeto.nome = "Via Desktop";
+  p.armazenamento.gravar(carregado);
+  assert.equal(estado.gravado.projeto.nome, "Via Desktop");
+});
